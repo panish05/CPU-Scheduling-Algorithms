@@ -8,7 +8,7 @@ using namespace std;
 /** Global Constants **/
 const string TRACE = "trace";
 const string SHOW_STATISTICS = "stats";
-const string ALGORITHMS[9] = {"", "FCFS", "RR-", "SPN", "SRT", "HRRN", "FB-1", "FB-2i", "AGING"};
+const string ALGORITHMS[9] = {"", "FCFS", "RR", "SPN", "SRT", "PS", "FB-1", "FB-2i", "AGING"};
 
 bool sortByServiceTime(const tuple<string, int, int> &a, const tuple<string, int, int> &b)
 {
@@ -211,46 +211,55 @@ void shortestRemainingTime()
     fillInWaitTime();
 }
 
-void highestResponseRatioNext()
+void priorityScheduling()
 {
+    // Min-heap: (priority, arrival, service, idx)
+    priority_queue<
+        tuple<int,int,int,int>,
+        vector<tuple<int,int,int,int>>,
+        greater<tuple<int,int,int,int>>
+    > readyQueue;
 
-    // Vector of tuple <process_name, process_response_ratio, time_in_service> for processes that are in the ready queue
-    vector<tuple<string, double, int>> present_processes;
-    int j=0;
-    for (int current_instant = 0; current_instant < last_instant; current_instant++)
+    int j = 0; // index for processes
+
+    for (int time = 0; time < last_instant; time++)
     {
-        while(j<process_count && getArrivalTime(processes[j])<=current_instant){
-            present_processes.push_back(make_tuple(getProcessName(processes[j]), 1.0, 0));
+        // Add all processes that have arrived up to 'time'
+        while (j < process_count && getArrivalTime(processes[j]) <= time) {
+            readyQueue.push(make_tuple(
+                getPriorityLevel(processes[j]),
+                getArrivalTime(processes[j]),
+                getServiceTime(processes[j]),
+                j
+            ));
             j++;
         }
-        // Calculate response ratio for every process
-        for (auto &proc : present_processes)
-        {
-            string process_name = get<0>(proc);
-            int process_index = processToIndex[process_name];
-            int wait_time = current_instant - getArrivalTime(processes[process_index]);
-            int service_time = getServiceTime(processes[process_index]);
-            get<1>(proc) = calculate_response_ratio(wait_time, service_time);
-        }
 
-        // Sort present processes by highest to lowest response ratio
-        sort(all(present_processes), descendingly_by_response_ratio);
-
-        if (!present_processes.empty())
+        if (!readyQueue.empty())
         {
-            int process_index = processToIndex[get<0>(present_processes[0])];
-            while(current_instant<last_instant && get<2>(present_processes[0]) != getServiceTime(processes[process_index])){
-                timeline[current_instant][process_index]='*';
-                current_instant++;
-                get<2>(present_processes[0])++;
+            // Get the top tuple (min by priority, then arrival, ...)
+            auto t = readyQueue.top();
+            readyQueue.pop();
+
+            int priority = std::get<0>(t);
+            int arrival  = std::get<1>(t);
+            int service  = std::get<2>(t);
+            int idx      = std::get<3>(t);
+
+            // Run the process to completion (non-preemptive)
+            for (int k = time; k < time + service && k < last_instant; ++k) {
+                timeline[k][idx] = '*';
             }
-            current_instant--;
-            present_processes.erase(present_processes.begin());
-            finishTime[process_index] = current_instant + 1;
-            turnAroundTime[process_index] = finishTime[process_index] - getArrivalTime(processes[process_index]);
-            normTurn[process_index] = (turnAroundTime[process_index] * 1.0 / getServiceTime(processes[process_index]));
+
+            finishTime[idx] = time + service;
+            turnAroundTime[idx] = finishTime[idx] - arrival;
+            normTurn[idx] = (turnAroundTime[idx] * 1.0 / service);
+
+            // advance outer loop time to the end of this run (for-loop will increment by 1)
+            time += service - 1;
         }
     }
+
     fillInWaitTime();
 }
 
@@ -502,8 +511,8 @@ void execute_algorithm(char algorithm_id, int quantum,string operation)
         shortestRemainingTime();
         break;
     case '5':
-        if(operation==TRACE)cout<<"HRRN  ";
-        highestResponseRatioNext();
+        if(operation==TRACE) cout << "Priority ";
+        priorityScheduling();
         break;
     case '6':
         if(operation==TRACE)cout<<"FB-1  ";
